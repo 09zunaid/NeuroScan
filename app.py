@@ -38,15 +38,23 @@ def load_model():
         
     return model
 
-def predict_tumor(model, image_array):
+def predict_tumor(model, image_array, demo_mode=False):
     """Run inference on a single image."""
     # Preprocess
-    # 1. Resize
     img_resized = preprocessing.resize_image(image_array, MODEL_INPUT_SHAPE)
-    # 2. CLAHE (Expects uint8 0-255)
     img_clahe = preprocessing.apply_clahe(img_resized)
-    # 3. Normalize to [0, 1] for model
     img_norm = preprocessing.normalize_to_01(img_clahe)
+    
+    if demo_mode:
+        # Generate a synthetic "tumor" mask for demonstration
+        # Create a Gaussian blob in a fixed or random spot
+        rows, cols = MODEL_INPUT_SHAPE
+        y, x = np.ogrid[:rows, :cols]
+        center_y, center_x = 100, 150
+        radius = 30
+        mask_val = np.exp(-((x - center_x)**2 + (y - center_y)**2) / (2. * radius**2))
+        pred_mask = mask_val # Soft mask
+        return img_resized, img_clahe, pred_mask
     
     # Expand dims for batch: (1, 256, 256, 1)
     input_tensor = np.expand_dims(img_norm, axis=0) # (1, 256, 256)
@@ -59,23 +67,44 @@ def predict_tumor(model, image_array):
     return img_resized, img_clahe, pred_mask
 
 def create_heatmap_overlay(original_gray, pred_mask, threshold=0.5):
-    """Create a heatmap overlay on the original grayscale image."""
-    # Convert mask to uint8 for heatmap
-    heatmap = (pred_mask * 255).astype(np.uint8)
-    heatmap_color = cv2.applyColorMap(heatmap, cv2.COLORMAP_JET)
+    """Create a heatmap overlay only where prediction is significant."""
+    # 1. Create colored heatmap
+    # Convert mask to uint8
+    heatmap_uint8 = (pred_mask * 255).astype(np.uint8)
+    heatmap_color = cv2.applyColorMap(heatmap_uint8, cv2.COLORMAP_JET)
     
-    # Convert original to 3-channel
+    # 2. Convert original to RGB
     original_rgb = cv2.cvtColor(original_gray, cv2.COLOR_GRAY2RGB)
     
-    # Blend
-    overlay = cv2.addWeighted(original_rgb, 0.7, heatmap_color, 0.3, 0)
+    # 3. Create transparency mask based on prediction confidence
+    # We only want to overlay color where confidence is > low threshold (e.g. 0.1)
+    # Or purely proportional to confidence.
     
-    # Threshold contour overlay for clearer boundary
+    # Create final image data container
+    overlay = original_rgb.astype(np.float32)
+    heatmap_float = heatmap_color.astype(np.float32)
+    
+    # Alpha blending: 
+    # alpha = pred_mask * opacity_factor
+    # out = src * (1 - alpha) + overlay * alpha
+    
+    opacity = 0.6
+    # Expand pred_mask to 3 channels for broadcasting
+    alpha = np.dstack([pred_mask] * 3) * opacity
+    
+    # Blend
+    composite = original_rgb * (1.0 - alpha) + heatmap_float * alpha
+    
+    # Clip and convert back to uint8
+    overlay_uint8 = np.clip(composite, 0, 255).astype(np.uint8)
+    
+    # 4. Optional: Draw distinct contour for high confidence
     binary_mask = (pred_mask > threshold).astype(np.uint8) * 255
     contours, _ = cv2.findContours(binary_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    cv2.drawContours(overlay, contours, -1, (0, 255, 0), 2)
+    # Thicker distinct contour (Cyan) for better visibility
+    cv2.drawContours(overlay_uint8, contours, -1, (0, 255, 255), 3)
     
-    return overlay
+    return overlay_uint8
 
 def calculate_metrics(pred_mask, threshold=0.5):
     """Calculate confidence score and area."""
@@ -113,12 +142,27 @@ if uploaded_file is not None:
     image = Image.open(uploaded_file).convert('L') # Convert to grayscale
     image_np = np.array(image)
     
+    # Check for trained weights to set default behavior
+    weights_path = 'model_weights.h5'
+    weights_exist = os.path.exists(weights_path)
+    
+    st.sidebar.header("Settings")
+    # Default to Demo Mode if no weights found
+    demo_default = not weights_exist
+    
+    demo_mode = st.sidebar.checkbox("Demo Mode (Simulate Tumor)", value=demo_default, help="Use a synthetic tumor mask to demonstrate visualization (useful if model is untrained).")
+    
+    if not weights_exist and not demo_mode:
+        st.warning("⚠️ No trained model found and Demo Mode is OFF. Output will be random noise.")
+    elif demo_mode:
+        st.info("ℹ️ Demo Mode Active: Displaying synthetic tumor overlay.")
+    
     st.sidebar.header("Processing")
     with st.spinner("Loading Model & Analyzing..."):
         model = load_model()
         
         # Inference
-        img_resized, img_clahe, pred_mask = predict_tumor(model, image_np)
+        img_resized, img_clahe, pred_mask = predict_tumor(model, image_np, demo_mode=demo_mode)
         
         # Metrics
         confidence, area = calculate_metrics(pred_mask, THRESHOLD)

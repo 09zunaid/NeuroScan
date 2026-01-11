@@ -1,6 +1,0 @@
-requests
-numpy
-h5py
-scipy
-Pillow
-matplotlib
