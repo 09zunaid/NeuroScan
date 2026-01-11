@@ -4,6 +4,6 @@ h5py
 scipy
 Pillow
 matplotlib
-opencv-python
+opencv-python-headless
 tensorflow
 streamlit
