@@ -1,0 +1,9 @@
+requests
+numpy
+h5py
+scipy
+Pillow
+matplotlib
+opencv-python
+tensorflow
+streamlit
