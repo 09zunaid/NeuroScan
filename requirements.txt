@@ -1,10 +1,5 @@
-requests
-numpy
-h5py
-scipy
-Pillow
-matplotlib
+streamlit
+numpy<2
+pillow
 opencv-python-headless
 tensorflow
-streamlit
-pandas
